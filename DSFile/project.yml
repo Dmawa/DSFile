@@ -13,7 +13,8 @@ targets:
     sources:
       - path: Sources
       # ===== 内核层：FilzaJailedDS 原版实现（漏洞 + 沙盒逃逸 + 提权）=====
-      # 源码与上游 tag 2.2（commit 49c3a90）逐字节一致，零修改（见 FilzaTweak/NOTICE.md）。
+      # 源码与上游 tag 2.2（commit 49c3a90）逐字节一致；唯一例外是 0.9.7 删掉了
+      # offsets.* 里 23 个从未被引用的偏移（见 FilzaTweak/NOTICE.md 与 docs/内核偏移表.md）。
       - path: ../FilzaTweak/kexploit
       - path: ../FilzaTweak/kpf
       - path: ../FilzaTweak/utils
