@@ -27,6 +27,9 @@ targets:
       properties:
         CFBundleDisplayName: myfilza
         CFBundleName: myfilza
+        # 版本号：设置页/关于里的硬编码在 SettingsView.swift 与 BuildInfo.swift，这里同步写进 Info.plist
+        CFBundleShortVersionString: "0.9.6"
+        CFBundleVersion: "0.9.6"
         UILaunchScreen: {}
         # 让 App 自己的 Documents 在「文件」App 里可见，方便导入脚本 / 导出日志
         UIFileSharingEnabled: true
