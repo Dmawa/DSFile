@@ -392,7 +392,7 @@ struct ScriptDetailView: View {
                 .truncationMode(.middle)
             }
 
-            // 0.9.5：横幅判据改成「统一访问判定」——越狱版 / MHA 身份包已经具备权限时不该再提示"尚未激活"。
+            // 0.9.5：横幅判据改成「统一访问判定」——越狱版已经具备权限时不该再提示"尚未激活"。
             if !EnvironmentProbe.hasFileSystemAccess() {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle").foregroundColor(.orange)
@@ -1049,8 +1049,8 @@ struct AppsPickerView: View {
     private func scan() {
         loading = true
         scanNote = nil
-        // 0.9.5：用统一访问判定（内核逃逸 / MHA 租约 / 越狱只读 / TrollStore 只读都算），
-        // 否则越狱版与 MHA 身份包的用户会看到"尚未激活内核访问"的误导提示。
+        // 0.9.5：用统一访问判定（内核逃逸 / 越狱只读 / TrollStore 只读都算），
+        // 否则越狱版的用户会看到"尚未激活内核访问"的误导提示。
         let escaped = EnvironmentProbe.hasFileSystemAccess()
         DispatchQueue.global(qos: .userInitiated).async {
             let list = escaped ? AppScanner.installedApps(force: true) : []

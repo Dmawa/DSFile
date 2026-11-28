@@ -59,7 +59,7 @@ jobs:
             fi
           done
           echo "== 确认没有内核代码被带进来（应全部为空） =="
-          nm -gU "$DYLIB" 2>/dev/null | grep -E 'kexploit|early_kread|DSCredEscape|DS3105|clearsword' || echo "（无内核符号，符合预期）"
+          nm -gU "$DYLIB" 2>/dev/null | grep -E 'kexploit|early_kread|DSCredEscape|clearsword' || echo "（无内核符号，符合预期）"
 
       - name: 计算校验值并打包
         working-directory: InjectDylib

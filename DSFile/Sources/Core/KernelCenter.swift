@@ -97,7 +97,7 @@ final class KernelCenter: ObservableObject {
     func refresh() {
         kernelBase = DSKernel.kernelBase()
         isRoot = DSKernel.isRunningAsRoot()
-        // 0.9.5：这里代表"现在能不能操作沙盒外"，所以用统一判定（越狱 / MHA 也算），
+        // 0.9.5：这里代表"现在能不能操作沙盒外"，所以用统一判定（越狱也算），
         // 否则越狱版用户会看到"未激活"，而实际上文件功能已经可用。
         if DSKernel.hasFileSystemAccess() {
             phase = .escaped
@@ -114,7 +114,7 @@ final class KernelCenter: ObservableObject {
 
     func activateIfNeeded() {
         guard autoActivate else { return }
-        // 已有沙盒外访问（越狱 / MHA / TrollStore 只读）就不要自动跑漏洞了
+        // 已有沙盒外访问（越狱 / TrollStore 只读）就不要自动跑漏洞了
         guard !DSKernel.hasFileSystemAccess(), !busy else { return }
         activate()
     }
@@ -124,7 +124,7 @@ final class KernelCenter: ObservableObject {
             DSLog.shared.warn("已经有一次激活在进行中，忽略这次点击（重复执行漏洞极易把设备搞崩）", source: "内核")
             return
         }
-        // 0.9.5：只要**已经**具备沙盒外访问（越狱版直读 POSIX / MHA 租约 / TrollStore 只读），
+        // 0.9.5：只要**已经**具备沙盒外访问（越狱版直读 POSIX / TrollStore 只读），
         // 就绝不能再去跑内核漏洞 —— 既没必要，也会平白增加 panic 风险。
         // 这个判断必须放在「系统版本是否在漏洞覆盖范围内」**之前**：
         // 越狱设备（例如 iOS 16.4.1，本来就不在 DarkSword 覆盖面内）根本不依赖漏洞，

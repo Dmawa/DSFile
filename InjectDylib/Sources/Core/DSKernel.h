@@ -2,8 +2,8 @@
 //  DSKernel.h — 注入版（dylib）用的轻量替身
 //
 //  为什么有这份替身：
-//  我们把「替换向导」做成 dylib 注入到宿主 App（3105）里运行。宿主进程本身已经具备
-//  容器/沙盒外访问能力（这是 3105 的能力，用户在真机验证过），所以我们的代码**不需要**
+//  我们把「替换向导」做成 dylib 注入到宿主 App 里运行。宿主进程本身已经具备
+//  容器/沙盒外访问能力（这是宿主 App 自己的能力），所以我们的代码**不需要**
 //  内核漏洞、也不需要沙盒逃逸 —— 只要直接用 POSIX 就能读写目标 App 的数据。
 //
 //  因此这一份 DSKernel 与 App 内那份**同名同 API**（这样从 DSFile/Sources 复制过来的
@@ -14,7 +14,7 @@
 //    · elevateToRoot → 明确返回失败（注入版拿不到 root）
 //    · kernelBase → 恒为 0（本版本没有内核读写）
 //
-//  **不包含任何内核代码**（不链接 kexploit / krw / DSCredEscape / DS3105Kernel）。
+//  **不包含任何内核代码**（不链接 kexploit / krw / DSCredEscape）。
 //
 
 #import <Foundation/Foundation.h>

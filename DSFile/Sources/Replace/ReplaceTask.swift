@@ -399,12 +399,12 @@ enum ReplaceTaskRunner {
             return false
         }
 
-        // 环境门：统一访问判定（内核逃逸 / MHA 租约 / 越狱直读 / TrollStore 只读都算），
+        // 环境门：统一访问判定（内核逃逸 / 越狱直读 / TrollStore 只读都算），
         // 否则明确提示，绝不静默、也绝不自动去跑漏洞
         guard EnvironmentProbe.hasFileSystemAccess() else {
             let diag = EnvironmentProbe.accessDeniedDiagnosis()
             DSLog.shared.warn("\(reason)：跳过——现在没有沙盒外读写权限（\(diag)）。"
-                + "请到「设置」页点『激活内核访问』，或改用越狱版安装（.deb）／MHA 身份包。", source: "替换任务")
+                + "请到「设置」页点『激活内核访问』，或改用越狱版安装（.deb）。", source: "替换任务")
             postDidRun(success: false, summary: "没有沙盒外读写权限（\(diag)），请先激活访问")
             return false
         }

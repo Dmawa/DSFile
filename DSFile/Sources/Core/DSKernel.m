@@ -39,8 +39,6 @@
 #import "kexploit/krw.h"               // kread32 / is_kaddr_valid
 #import "kexploit/offsets.h"           // off_proc_p_pid 等
 #import "DSCredEscape.h"               // cred 路线的逃逸 / 提权（不调用 proc_self / 上游 sandbox_escape）
-#import "DS3105Kernel.h"              // 3105 模式：完全独立的第二个内核后端，只在被选中时使用
-#import "DSMHAKernel.h"               // MHA 身份（零内核）：MCM 容器租约，只在 bundle id 就是 MHA 时尝试
 #import "DSSignatureInfo.h"           // 签名标识 / TeamIdentifier / TrollStore 判定
 #import "DSFSAccessProbe.h"           // 逐路径 + 真实 errno 的文件访问探针
 #import "DSJailbreakEnv.h"            // 越狱模式：jbroot 解析 + entitlements 诊断（不跑任何漏洞）
@@ -104,14 +102,48 @@ static BOOL gExploitDone    = NO;
 static BOOL gEscaped        = NO;
 /// 本次进程实际走通的是哪条路（供界面/日志展示）；nil = 还没成功
 static NSString *gActivePath = nil;
-/// 最近一次 MHA 路径失败的原因（供「仅 MHA」模式如实报错，不静默回退）
-static NSString *gLastMHAFailureReason = nil;
 /// 最近一次越狱模式失败的原因（供「仅越狱」模式如实报错，不静默回退）
 static NSString *gLastJailbreakFailureReason = nil;
 
 NSString * _Nullable DSKernelActivePathDescription(void) { return gActivePath; }
 static NSError *gLastError  = nil;
 // 逃逸/提权不再需要 self proc：旧版缓存的上游 proc_self() 结果已弃用（本机必然野读 0x378 → exit）。
+
+#pragma mark - 访问路径 / 安全模式（UserDefaults，与 Swift 侧 @AppStorage 共用同一批键）
+
+NSString * const DSKernelPathModeDefaultsKey    = @"myfilza.pathMode";
+NSString * const DSKernelPathModeValueAuto      = @"auto";
+NSString * const DSKernelPathModeValueKernel    = @"kernel";
+NSString * const DSKernelPathModeValueJailbreak = @"jailbreak";
+
+NSString * const DSSafeModeDefaultsKey          = @"myfilza.safeMode";
+
+DSKernelPathMode DSKernelPathModeCurrent(void)
+{
+    NSString *raw = [[NSUserDefaults standardUserDefaults] stringForKey:DSKernelPathModeDefaultsKey];
+    if (raw.length == 0) return DSKernelPathModeAuto;
+    if ([raw isEqualToString:DSKernelPathModeValueKernel])    return DSKernelPathModeKernelOnly;
+    if ([raw isEqualToString:DSKernelPathModeValueJailbreak]) return DSKernelPathModeJailbreakOnly;
+    // 旧版本残留的取值一律按 Auto 处理，不阻塞激活
+    return DSKernelPathModeAuto;
+}
+
+NSString *DSKernelPathModeDisplayName(DSKernelPathMode mode)
+{
+    switch (mode) {
+        case DSKernelPathModeKernelOnly:    return @"仅内核（FilzaJailedDS）";
+        case DSKernelPathModeJailbreakOnly: return @"仅越狱（直接 POSIX）";
+        case DSKernelPathModeAuto:
+        default:                            return @"自动（推荐）";
+    }
+}
+
+BOOL DSSafeModeEnabled(void)
+{
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:DSSafeModeDefaultsKey];
+    if (value == nil) return NO;   // 默认关：保持 FilzaJailedDS 既有行为不变
+    return [[NSUserDefaults standardUserDefaults] boolForKey:DSSafeModeDefaultsKey];
+}
 
 #pragma mark - 日志桥
 
@@ -337,13 +369,12 @@ static uint32_t ds_cpu_family(void)
 + (BOOL)isRunningAsRoot { return getuid() == 0; }
 /// 能不能读写沙盒外：
 ///   · 现场写探针成功（内核逃逸 / 越狱环境下可直接写）；
-///   · 或 MHA 容器租约已生效（零内核）；
 ///   · 或 **TrollStore 环境下沙盒外可读**（真机：TrollStore 装的 App 带 platform-application，
-///     可能只给读权限；这种"只读可达"也算已有文件系统访问，界面会标注"只读可达"）。
+///     可能只给读权限；这种"只读可达"也算已有文件系统访问，界面会标注"只读可达"）；
+///   · 或越狱环境下沙盒外可读（越狱 App 装进 <jbroot>/Applications/ 本来就没有沙盒）。
 + (BOOL)probeFilesystemAccess
 {
     if (ds_probe_write_access()) return YES;
-    if (DSMHAAccessProbePasses()) return YES;
     if (DSSignatureIsTrollStoreInstalled() && DSFilesystemProbeReadable()) return YES;
     // 越狱模式：越狱 App（装进 <jbroot>/Applications/）本来就没有沙盒，沙盒外只读可达也算有访问
     if (DSJailbreakLooksJailbroken() && DSFilesystemProbeReadable()) return YES;
@@ -386,7 +417,7 @@ static uint32_t ds_cpu_family(void)
 }
 + (unsigned long long)kernelBase { return (unsigned long long)g_kernel_base; }
 
-/// 本次进程实际走通的是哪条路（供设置页/日志标注「MHA · 零内核」或「内核 + cred 逃逸」）
+/// 本次进程实际走通的是哪条路（供设置页/日志标注「内核 + cred 逃逸（FilzaJailedDS）」或「越狱 · 直接 POSIX」）
 + (nullable NSString *)activePathDescription { return gActivePath; }
 
 + (NSString *)diagnosticsText
@@ -428,93 +459,6 @@ static uint32_t ds_cpu_family(void)
 }
 
 #pragma mark - 激活
-
-/// 3105 后端激活。与下面 FilzaJailedDS 的路径**完全独立**：
-/// 不共用 kread/kwrite 原语、不共享就绪标志，只复用「沙盒外写探针」与统一的状态通知。
-+ (DSKernelResult)ds_activate3105WithLog:(DSKernelLogBlock)log
-{
-    if (gEscaped || DS3105KernelIsReady()) {
-        if (log) log(@"[myfilza] 3105 后端已就绪，无需重复执行");
-        return DSKernelResultAlreadyActive;
-    }
-    if (gExploitAttempted) {
-        if (log) log(@"[myfilza] 本次运行已经尝试过一次内核漏洞（3105 模式）。同一个进程里重跑风险极高，"
-                      "请从后台完全退出 App 再重新打开后重试。");
-        gLastError = [NSError errorWithDomain:@"myfilza" code:DSKernelResultExploitFailed
-                                     userInfo:@{ NSLocalizedDescriptionKey: @"本次运行已尝试过内核漏洞，请重启 App 后再试" }];
-        return DSKernelResultExploitFailed;
-    }
-    BOOL useKernel3105 = DS3105KernelUseKernelExploit();
-
-    if (log) log([NSString stringWithFormat:@"[myfilza] 目标: %@ / iOS %@ / %@",
-                  [self deviceModelIdentifier], [self systemVersion], [self cpuFamilyName]]);
-
-    // 按系统版本说明这次的机制顺序（依据 3105 自己的 README 与 helpers/KernelExploit.swift）：
-    //   README：`iOS 18 | 18.0–18.7.1 (kernel exploit)`；26/27 两行没有 kernel exploit。
-    //   KernelExploit.swift：requiresSandboxEscape = majorVersion >= 26。
-    BOOL modern3105 = (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26);
-    if (log) {
-        log([NSString stringWithFormat:
-             @"[myfilza] 系统版本分流（3105 模式）：iOS %@ → 机制顺序 = %@",
-             modern3105
-                 ? [NSString stringWithFormat:@"%@（≥26）", [self systemVersion]]
-                 : [NSString stringWithFormat:@"%@（<26）", [self systemVersion]],
-             modern3105
-                 ? @"① MHA/MCM（零内核，已在上面先试） ② bad_query 用户态令牌 ③ 内核 R/W + cred 逃逸（兜底）"
-                 : @"① 内核 R/W + cred 路线逃逸 ② bad_query 用户态令牌（兜底）"]);
-        log(@"[myfilza] 依据：3105 README 写明 `iOS 18 | 18.0–18.7.1 (kernel exploit)`；"
-              "26/27 两行没有 kernel exploit；其 KernelExploit.swift 里 requiresSandboxEscape = majorVersion >= 26");
-    }
-
-    if (useKernel3105) {
-        // 只有真正要跑内核漏洞时才计入「本进程已尝试过」——纯用户态令牌模式可以反复重试。
-        gExploitAttempted = YES;
-        // 先把警告写进 breadcrumb 与会话日志（两者都 fsync 过）：即使随后是内核 panic 或 exit()，
-        // 也能从落盘日志看到它死在哪个阶段。
-        ds_breadcrumb_write("[myfilza] 即将执行 3105 内核漏洞（用户显式开启）：只跑 kexploit_opa334 取内核读写，不调用 proc_self/sandbox_escape\n");
-        if (log) log(@"[myfilza] ⚠️ 即将执行 3105 内核漏洞（你在设置里显式开启了它）：该路径使用 DarkSword 内核漏洞，"
-                      "在你的设备上可能导致崩溃或重启。");
-        if (log) log(@"[myfilza] 内核后端 = 3105 · 内核读写（只跑 kexploit_opa334，不调用 3105 的 proc_self/sandbox_escape）+ 用户态令牌");
-    } else {
-        if (log) log(@"[myfilza] 内核后端 = 3105 · 仅用户态令牌（不执行内核漏洞：bad_query + ContainerManager 令牌，不会 panic）");
-    }
-    if (log) log(@"[myfilza] 开始执行 3105 链路（仅用户态通常很快；完整路径可能耗时数秒到数十秒，界面短暂无响应属正常）…");
-
-    NSString *detail = nil;
-    int ret = 1009;
-    @try {
-        ret = DS3105KernelActivate(&detail);
-    } @catch (NSException *e) {
-        if (log) log([NSString stringWithFormat:@"[myfilza] 3105 后端抛出异常: %@", e.reason]);
-        detail = [NSString stringWithFormat:@"3105 模式：抛出异常 %@", e.reason];
-        ret = 1009;
-    }
-
-    ds_breadcrumb_write("[myfilza] 3105 后端返回 %d（阶段：%s）\n", ret, DS3105KernelLastStage().UTF8String);
-
-    if (ret == 0) {
-        gExploitDone = YES;
-        gEscaped = ds_probe_write_access();
-        if (log) log([NSString stringWithFormat:@"[myfilza] %@", detail ?: @"3105 后端完成"]);
-        if (gEscaped) {
-            gActivePath = @"内核 + cred 逃逸（3105 后端）";
-            if (log) log(@"[myfilza] *** 沙盒逃逸成功（3105 模式）：现在可以读写沙盒外的路径 ***");
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"myfilza.fileSystemAccessChanged" object:nil];
-            return DSKernelResultOK;
-        }
-        if (log) log([NSString stringWithFormat:@"[myfilza] 3105 自检认为成功，但沙盒外写探针失败 (errno=%d: %s)",
-                      errno, strerror(errno)]);
-        gLastError = [NSError errorWithDomain:@"myfilza" code:DSKernelResultEscapeFailed
-                                     userInfo:@{ NSLocalizedDescriptionKey: @"3105 后端执行完成，但沙盒外写探针仍失败" }];
-        return DSKernelResultEscapeFailed;
-    }
-
-    if (log) log([NSString stringWithFormat:@"[myfilza] 3105 后端失败（阶段：%@）：%@",
-                  DS3105KernelLastStage(), detail ?: @"未提供原因"]);
-    gLastError = [NSError errorWithDomain:@"myfilza" code:DSKernelResultExploitFailed
-                                 userInfo:@{ NSLocalizedDescriptionKey: (detail ?: @"3105 后端失败") }];
-    return DSKernelResultExploitFailed;
-}
 
 /// 越狱模式（roothide / rootless / 经典越狱）：**完全不执行任何漏洞**。
 ///
@@ -579,59 +523,6 @@ static uint32_t ds_cpu_family(void)
     return DSKernelResultEscapeFailed;
 }
 
-/// MHA 身份路径（零内核）：只有本 App 的 bundle id 就是
-/// `com.apple.mobile.MobileHouseArrest` 时才尝试。它走 MCM 容器租约
-/// （枚举容器标识 → 逐个取租约并激活 → 真实探针），**完全不执行内核代码**。
-///
-/// 与 3105 / FilzaJailedDS 两条路径**完全独立**：不共用原语、不共享就绪标志，
-/// 只复用「沙盒外写探针」和统一的状态通知。失败由调用方继续按用户选择的模式走（不阻断）。
-+ (DSKernelResult)ds_activateMHAWithLog:(DSKernelLogBlock)log
-{
-    if (gEscaped) {
-        if (log) log(@"[myfilza] 本进程已具备沙盒外访问，跳过 MHA 路径");
-        return DSKernelResultAlreadyActive;
-    }
-
-    if (log) {
-        log(@"[myfilza] 检测到 MHA 身份：bundle id = com.apple.mobile.MobileHouseArrest");
-        log(@"[myfilza] 尝试 MCM 容器租约（零内核：不执行任何内核代码、不调用 proc_self/sandbox_escape）…");
-    }
-
-    NSString *detail = nil;
-    int ret = 1021;
-    @try {
-        ret = DSMHAKernelActivate(&detail);
-    } @catch (NSException *e) {
-        detail = [NSString stringWithFormat:@"MHA 路径抛出异常：%@", e.reason];
-        ret = 1021;
-    }
-    ds_breadcrumb_write("[myfilza] MHA 路径返回 %d（阶段：%s）\n", ret, DSMHALastStage().UTF8String);
-
-    if (ret == 0) {
-        gExploitDone = YES;
-        // 成功判据与 DSMHAKernelActivate 内部保持一致：**真的**能写沙盒外，或**真的**拿到了别人的容器。
-        // 注意：不能只看"持有租约数 > 0"——那正是 0.7.3 自报成功的 bug。
-        gEscaped = ds_probe_write_access() || DSMHAAccessProbePasses();
-        if (log) log([NSString stringWithFormat:@"[myfilza] %@", detail ?: @"MHA 路径完成"]);
-        if (gEscaped) {
-            gActivePath = @"MHA · 零内核";
-            if (log) log(@"[myfilza] *** 沙盒逃逸成功（MHA 身份 · 零内核）：沙盒扩展已生效，"
-                          @"现在可以读写其它 App 的容器 ***");
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"myfilza.fileSystemAccessChanged" object:nil];
-            return DSKernelResultOK;
-        }
-        gLastMHAFailureReason = detail ?: @"MHA 探针未通过（没拿到别人的容器）";
-        if (log) log(@"[myfilza] MHA 激活完成但**未真正生效**（没拿到别人的容器 / 沙盒外写仍失败）"
-                      @"——是否回退内核由「访问路径」选择决定");
-        return DSKernelResultEscapeFailed;
-    }
-
-    gLastMHAFailureReason = detail ?: @"未提供原因";
-    if (log) log([NSString stringWithFormat:@"[myfilza] MHA 路径未成功（阶段：%@）：%@",
-                  DSMHALastStage(), detail ?: @"未提供原因"]);
-    return DSKernelResultExploitFailed;
-}
-
 + (DSKernelResult)activateWithLog:(DSKernelLogBlock)log
 {
     @synchronized (self) {
@@ -646,18 +537,18 @@ static uint32_t ds_cpu_family(void)
     @try {
         if (log) ds_capture_start(log);
 
-        // === 分派点 1：访问路径（用户可选：自动 / 仅 MHA / 仅内核 / 仅越狱）===
-        //   Auto          —— 检测到越狱/TrollStore 特征先试越狱模式；否则 MHA 可用才用 MHA；都不行回退所选内核后端；
-        //   MHAOnly       —— 只走 MHA，不可用就**明确失败**，绝不静默回退内核；
-        //   KernelOnly    —— 完全跳过越狱模式与 MHA（连检测/尝试都不做），直接走内核后端；
+        // === 分派 1：访问路径（用户可选：自动 / 仅内核 / 仅越狱）===
+        //   Auto          —— 检测到越狱 / TrollStore 特征时先试越狱模式（不跑任何漏洞）；
+        //                    否则走内核后端（FilzaJailedDS 上游 2.2 漏洞 + 我们的 cred 路线逃逸）。
+        //   KernelOnly    —— 完全跳过越狱检测（连检测都不做），直接走内核后端。
         //   JailbreakOnly —— 只走越狱模式（**零漏洞**），失败也**明确失败**，不回退内核。
         DSKernelPathMode pathMode = DSKernelPathModeCurrent();
         if (log) log([NSString stringWithFormat:@"[myfilza] 访问路径选择：%@",
                       DSKernelPathModeDisplayName(pathMode)]);
 
-        // === 分派点 0：越狱模式（**完全不执行任何漏洞**，直接用越狱环境给的 POSIX 权限）===
+        // === 分派 2：越狱模式（**完全不执行任何漏洞**，直接用越狱环境给的 POSIX 权限）===
         //   JailbreakOnly —— 只走越狱路径；失败就**明确失败**（说明是"权限没给"还是"没有越狱特征"），不回退内核；
-        //   Auto          —— 检测到越狱/TrollStore 特征时先试越狱路径（成功即采用；失败不阻断，继续原有分派）。
+        //   Auto          —— 检测到越狱/TrollStore 特征时先试越狱路径（成功即采用；失败不阻断，继续走内核）。
         if (pathMode == DSKernelPathModeJailbreakOnly) {
             DSKernelResult jb = [self ds_activateJailbreakWithLog:log];
             if (jb == DSKernelResultOK || jb == DSKernelResultAlreadyActive) {
@@ -678,64 +569,33 @@ static uint32_t ds_cpu_family(void)
                 result = DSKernelResultEscapeFailed;
             }
         } else {
-        if (pathMode == DSKernelPathModeAuto && DSJailbreakLooksJailbroken()) {
-            if (log) log(@"[myfilza] 「自动」：检测到越狱 / TrollStore 特征 → 先试越狱模式（不跑任何漏洞）");
-            DSKernelResult jb = [self ds_activateJailbreakWithLog:log];
-            if (jb == DSKernelResultOK || jb == DSKernelResultAlreadyActive) {
-                result = jb;
-            } else if (log) {
-                log([NSString stringWithFormat:@"[myfilza] 越狱模式不可用（阶段：%@）：%@ → 继续按「自动」走 MHA / 内核",
-                     DSJailbreakLastStage(), gLastJailbreakFailureReason ?: @"未提供原因"]);
+            if (pathMode == DSKernelPathModeAuto && DSJailbreakLooksJailbroken()) {
+                if (log) log(@"[myfilza] 「自动」：检测到越狱 / TrollStore 特征 → 先试越狱模式（不跑任何漏洞）");
+                DSKernelResult jb = [self ds_activateJailbreakWithLog:log];
+                if (jb == DSKernelResultOK || jb == DSKernelResultAlreadyActive) {
+                    result = jb;
+                } else if (log) {
+                    log([NSString stringWithFormat:@"[myfilza] 越狱模式不可用（阶段：%@）：%@ → 继续按「自动」走内核后端",
+                         DSJailbreakLastStage(), gLastJailbreakFailureReason ?: @"未提供原因"]);
+                }
             }
-        }
 
-        DSKernelResult mhaResult = DSKernelResultInternalError;
-        BOOL mhaAttempted = NO;
-
-        if (result == DSKernelResultOK || result == DSKernelResultAlreadyActive) {
-            // 越狱模式已经拿到访问，不再往下走
-        } else if (pathMode == DSKernelPathModeKernelOnly) {
-            if (log) log(@"[myfilza] 「仅内核」：完全跳过越狱模式与 MHA 路径（不检测、不尝试），直接走所选内核后端");
-        } else if (!DSMHAIsHost()) {
-            if (log) log([NSString stringWithFormat:
-                          @"[myfilza] MHA 路径不适用：本 App bundle id 是 %@，不是 com.apple.mobile.MobileHouseArrest%@",
-                          NSBundle.mainBundle.bundleIdentifier ?: @"(nil)",
-                          (pathMode == DSKernelPathModeMHAOnly)
-                              ? @"（你选的是「仅 MHA」，按选择将明确失败，不回退内核）"
-                              : @" → 自动回退内核模式"]);
-        } else {
-            mhaAttempted = YES;
-            mhaResult = [self ds_activateMHAWithLog:log];
-        }
-
-        if (mhaAttempted && (mhaResult == DSKernelResultOK || mhaResult == DSKernelResultAlreadyActive)) {
-            result = mhaResult;
-        } else if (pathMode == DSKernelPathModeMHAOnly) {
-            // 用户明确要求：只在 MHA 上运行 —— 不可用时明确失败，**不回退内核**。
-            if (log) {
-                log([NSString stringWithFormat:@"[myfilza] 「仅 MHA（零内核）」失败（阶段：%@）：%@",
-                     DSMHALastStage(), gLastMHAFailureReason ?: @"未提供原因"]);
-                log(@"[myfilza] 按你的选择**不回退内核**。要让 MHA 生效：请用签名 identifier 为 "
-                      "com.apple.mobile.MobileHouseArrest 的证书重签（且不要用「自动生成 Bundle ID」）；"
-                      "或者把访问路径改成「自动（推荐）」/「仅内核（FilzaJailedDS）」。");
+            if (pathMode == DSKernelPathModeKernelOnly) {
+                if (log) log(@"[myfilza] 「仅内核」：完全跳过越狱检测（不检测、不尝试），直接走内核后端");
             }
-            gLastError = [NSError errorWithDomain:@"myfilza"
-                                             code:DSKernelResultEscapeFailed
-                                         userInfo:@{ NSLocalizedDescriptionKey:
-                                                     (gLastMHAFailureReason ?: @"仅 MHA 模式失败：MHA 路径不可用") }];
-            result = DSKernelResultEscapeFailed;
-        // === 分派点 2：选了 3105 就整条走 3105 的独立路径，绝不进入下面的 FilzaJailedDS 逻辑 ===
-        // （未选中时这个 if 恒为假，下面的代码与 0.4.0 逐字一致）
-        } else if (DS3105KernelSelected()) {
-            result = [self ds_activate3105WithLog:log];
-        } else if (DSSafeModeEnabled()) {
-            // 安全模式：FilzaJailedDS 整体依赖内核漏洞，按用户设置阻止执行。
-            // 默认关闭，所以不影响既有行为；开启时只提示、不硬跑。
-            if (log) log(@"[myfilza] 安全模式已开启：FilzaJailedDS 模式必须使用内核漏洞，已阻止执行。"
-                          "要拿容器访问请切换到「3105」（默认仅用户态令牌），或到设置里关闭安全模式。");
-            gLastError = [NSError errorWithDomain:@"myfilza" code:DSKernelResultExploitFailed
-                                         userInfo:@{ NSLocalizedDescriptionKey: @"安全模式已开启：FilzaJailedDS 需要内核漏洞，已被阻止；请改用 3105 模式或关闭安全模式" }];
-            result = DSKernelResultExploitFailed;
+
+            // === 分派 3：内核后端（FilzaJailedDS 上游 2.2 漏洞 + cred 路线逃逸；本机 18.5 已实测通过）===
+            if (result == DSKernelResultOK || result == DSKernelResultAlreadyActive) {
+                // 越狱模式已经拿到访问，不再往下走
+            } else if (DSSafeModeEnabled()) {
+                // 安全模式：内核后端整体依赖内核漏洞，按用户设置阻止执行。
+                // 默认关闭，所以不影响既有行为；开启时只提示、不硬跑。
+                if (log) log(@"[myfilza] 安全模式已开启：内核后端必须使用内核漏洞，已阻止执行。"
+                              "要拿访问请改用越狱版安装（.deb），或到设置里关闭安全模式。");
+                gLastError = [NSError errorWithDomain:@"myfilza" code:DSKernelResultExploitFailed
+                                             userInfo:@{ NSLocalizedDescriptionKey:
+                                                         @"安全模式已开启：内核后端需要内核漏洞，已被阻止；请改用越狱版或关闭安全模式" }];
+                result = DSKernelResultExploitFailed;
         } else if (gEscaped) {
             if (log) log(@"[myfilza] 本进程沙盒已经是逃逸状态");
             result = DSKernelResultAlreadyActive;
@@ -803,9 +663,6 @@ static uint32_t ds_cpu_family(void)
     } else if (log) {
         log([NSString stringWithFormat:@"[myfilza] ❌ 激活未成功（结果码 %ld）；访问路径选择 = %@",
              (long)result, DSKernelPathModeDisplayName(DSKernelPathModeCurrent())]);
-        if (gLastMHAFailureReason.length > 0) {
-            log([NSString stringWithFormat:@"[myfilza] MHA 路径失败原因：%@", gLastMHAFailureReason]);
-        }
         if (gLastJailbreakFailureReason.length > 0) {
             log([NSString stringWithFormat:@"[myfilza] 越狱模式失败原因：%@", gLastJailbreakFailureReason]);
         }
@@ -869,8 +726,7 @@ static uint32_t ds_cpu_family(void)
 
     if (ds_probe_write_access()) {
         gEscaped = YES;
-        gActivePath = DS3105KernelSelected() ? @"内核 + cred 逃逸（3105 后端）"
-                                             : @"内核 + cred 逃逸（FilzaJailedDS）";
+        gActivePath = @"内核 + cred 逃逸（FilzaJailedDS）";
         if (log) log([NSString stringWithFormat:@"[myfilza] *** 沙盒逃逸成功（%@）：现在可以读写沙盒外的路径 ***",
                       gActivePath]);
         return DSKernelResultOK;
@@ -891,34 +747,6 @@ static uint32_t ds_cpu_family(void)
     }
 
     if (log) log(@"[myfilza] 尝试把本进程凭据改成 root（改写 ucred 里的 posix_cred）…");
-
-    // 3105 模式必须用 3105 自己的原语提权：两个后端各自建立自己的 socket 原语，
-    // 在 3105 模式下调用 DSCredEscape*（FilzaJailedDS 原语）会拿着未初始化的原语野读内核。
-    if (DS3105KernelSelected()) {
-        ds_breadcrumb_write("[myfilza] 提权开始（3105 后端：t3105 原语）\n");
-        if (!DS3105KernelIsReady()) {
-            if (log) log(@"[myfilza] 提权未执行：3105 后端不在就绪状态（请先点「激活内核访问」并等它成功）");
-            ds_breadcrumb_write("[myfilza] 提权未执行：DS3105KernelIsReady() = false\n");
-            return DSKernelResultExploitFailed;
-        }
-        int ret3105 = 1010;
-        NSString *d3105 = nil;
-        @try {
-            ret3105 = DS3105KernelElevateToRoot(&d3105);
-        } @catch (NSException *e) {
-            if (log) log([NSString stringWithFormat:@"[myfilza] 3105 提权异常: %@", e.reason]);
-        }
-        if (log) log([NSString stringWithFormat:@"[myfilza] DS3105KernelElevateToRoot() 返回 %d；%@；当前 uid=%d",
-                      ret3105, d3105 ?: @"（无详情）", (int)getuid()]);
-        ds_breadcrumb_write("[myfilza] DS3105KernelElevateToRoot() 返回 %d；uid=%d\n", ret3105, (int)getuid());
-        if (getuid() == 0) {
-            if (log) log(@"[myfilza] 提权成功（3105 后端），当前 uid=0");
-            return DSKernelResultOK;
-        }
-        if (log) log([NSString stringWithFormat:
-                      @"[myfilza] 3105 提权失败（返回码 %d）：失败不影响已获得的文件系统访问", ret3105]);
-        return DSKernelResultExploitFailed;
-    }
 
     ds_breadcrumb_write("[myfilza] 提权开始（cred 路线）\n");
 

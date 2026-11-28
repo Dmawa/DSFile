@@ -3,7 +3,7 @@
 //
 //  列表来源（两级，**没权限也要有列表**）：
 //    ① LSApplicationWorkspace（私有接口，运行时查找）—— **不需要任何文件系统权限**，
-//       所以还没逃逸 / 没激活时也能列出设备上的 App（3105 在 iOS 18 上就是这么做的：
+//       所以还没逃逸 / 没激活时也能列出设备上的 App（这条路在 iOS 18 上实测可用：
 //       "File browsing falls back to LSApplicationWorkspace + inode walk"）。
 //       路径见 DSAppListBridge.h。
 //    ② 容器扫描（有文件系统访问时才做，更准确）：

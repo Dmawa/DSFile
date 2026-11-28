@@ -294,25 +294,20 @@ App 在设备上的数据目录（都是 App 自己的 Documents，可以在「�
 
 细节（图标来源、容器 UUID 匹配方式、权限要求与已知限制）见 [docs/应用管理器.md](docs/应用管理器.md)。
 
-## 十、内核模式：两套后端，自己选（0.5.0 起）
+## 十、内核模式：一条内核路径（0.9.6 起）
 
-设置 → **内核模式** 里可切换：
+设置 → **访问路径** 里只有三项：**自动（推荐）/ 仅内核 / 仅越狱**。
 
-| 模式 | 适用范围 | 说明 |
+| 访问路径 | 走什么 | 适用范围 |
 | --- | --- | --- |
-| **FilzaJailedDS 2.2**（默认） | iOS 17.x – 18.x | 本机（iPhone13,4 / 18.5）已实测可逃逸；行为与 0.4.0 完全一致 |
-| **3105** | iOS 17.0–18.7.1 / 26.0–26.6.1 / 27 beta | 上游 [3105](https://github.com/YangJiiii/3105) 自带更新的 offset 表，覆盖到 26.x / 27 beta。**默认只走纯用户态令牌**（`bad_query`：ContainerManager 查询越权换沙盒扩展令牌），不碰内核、不会重启；需要内核读写时可在设置里显式开启（开启后**只跑 `kexploit_opa334`**，**不会**调用 3105 的 `proc_self` / `sandbox_escape`） |
+| **内核**（FilzaJailedDS 2.2 + cred 逃逸） | DarkSword 内核漏洞拿读写 → 用「两个 socket 的 `so_cred` 指向同一对象 + `cr_uid` 校验」定位本进程 cred → 无条件 XPACI 解 PAC → 改写 `cred → label → sandbox → ext_set` 三步 | iOS 17.x – 18.x（本机 iPhone13,4 / 18.5 已实测可逃逸） |
+| **越狱 · 直接 POSIX** | 什么都不跑，直接用越狱环境给的权限 | 越狱设备（.deb 装进 `<jbroot>/Applications/`） |
 
-- 3105 模式**默认不执行内核漏洞**：只用 `bad_query` 的纯用户态令牌拿容器访问（源码取证：`bad_query.c` 与 `mcm_bridge.m` 里没有任何内核原语）；「使用内核漏洞」是需要你显式开启的开关（默认关，有崩溃 / 重启风险，开启前会先把警告写进 fsync 过的日志）；
-- **安全模式**（默认关）：开启后任何模式都不跑内核漏洞——3105 强制仅令牌、FilzaJailedDS 会被阻止并提示切换，适合「绝不重启优先」的场景；另有**适用性检查**：模式超出声明范围时不会硬跑内核阶段，只走用户态令牌；
-- 为什么禁用 3105 的 `proc_self` / `sandbox_escape`：真机上 `so_background_thread == 0` 时它会拿 0 去读内核地址，而它的 `early_kread` 遇到非法地址是**原地自旋**，会被系统 watchdog 杀进程（设备不重启、也无崩溃日志）。详见 [docs/3105模式.md](docs/3105模式.md) 第九节。
+- **安全模式**（默认关）：开启后不执行任何内核漏洞 —— 此时只剩越狱路径可用，适合「绝不重启优先」；
+- **适用性检查**：内核后端不在适用范围时，设置页会提前标注「未声明支持」，激活失败也会写明原因；
+- 0.9.6 起**移除了第二个内核后端与「身份伪装」零内核路径**：它们在真机上都没能拿到容器访问，留着只会让界面给出选不动的选项（相关源码与文档一并删除）。
 
-- 设置页会显示**每个模式的适用范围**、**你的设备/系统是否在范围内**，并给一句推荐；所选模式不在范围内时，激活前会提示并可一键切换；
-- 两个模式**互相独立**（各自入口、各自就绪状态、不共用读写原语），切换后需要重新点一次「激活内核访问」；
-- 激活入口仍然只有一个（「内核访问」里的按钮），内部按所选模式分派，失败信息会写明**用的哪个模式、卡在哪一阶段**；
-- 3105 的源码逐字节原样放在 `DSFile/Vendor/ThreeOneOSFive/`（**GPL-3.0**，见其 `LICENSE` / `THIRD_PARTY_NOTICES.md`），因此本项目再分发时按 GPL-3.0 对待。
-
-细节（两条腿的机制、覆盖范围、隔离做法、许可证结论）见 [docs/3105模式.md](docs/3105模式.md)。
+激活入口仍然只有一个（「内核访问」里的按钮），内部按所选访问路径分派，失败信息会写明**走的哪条路、卡在哪一阶段**。
 
 ---
 
@@ -331,22 +326,13 @@ App 在设备上的数据目录（都是 App 自己的 Documents，可以在「�
 - 每次真实扫描都会记一行来源统计，例如：
   `AppScanner: 扫描到 43 个 App（来源=LSApplicationWorkspace + 容器扫描；LSApplicationWorkspace=43 个，容器扫描=12 个，文件系统访问=是，…）`
 
-### 2）按系统版本的机制选择（写进日志，不猜）
+### 2）只有一条内核路径，失败会自证（0.9.6 起）
 
-依据 3105 自己的文件：`README.3105.md` 的兼容表里**只有 iOS 17 / 18 两行带 `(kernel exploit)`**，
-26/27 那几行没有；`helpers/KernelExploit.swift` 里 `requiresSandboxEscape = majorVersion >= 26`。
+内核路径只有一条：**DarkSword（FilzaJailedDS 2.2 的 `kexploit_opa334`）+ cred 路线逃逸**。
+每一次激活都会把「选了哪条访问路径、内核阶段结果、cred 定位与改写结果」逐行进日志，失败时直接给原因，不需要猜。
 
-| 系统 | 顺序 |
-| --- | --- |
-| **iOS 18.x** | ① 内核 R/W（`kexploit_opa334`）+ cred 路线逃逸 → ② `bad_query` 用户态令牌（兜底） |
-| **iOS 26 / 27** | ① MHA/MCM（零内核） → ② `bad_query` 用户态令牌 → ③ 内核 R/W + cred 逃逸（兜底） |
-
-同一次激活里还会打印 **`bad_query` 的私有符号可用性**：
-`bad_query.c` 是「全有或全无」校验，iOS 18.x 上恒缺
-`container_query_operation_set_part` / `…_set_part_domain`（真机 `set_part=0x0`），
-只有 26+ 才齐全 —— 这样即使手上只有 18.5 设备，26/27 上的失败也能靠日志定位。
-
-设置页「内核模式」的页脚现在会直接写明这两条顺序与依据；`docs/3105模式.md` 第十三节有完整细节。
+> 0.9.6 移除了第二个内核后端与「身份伪装」零内核路径（真机上都没能拿到容器访问），
+> 相关源码、文档与 CI 产物一并删除；留下的是本机已验证可逃逸的那条，以及越狱直读。
 
 ---
 
@@ -360,7 +346,7 @@ App 在设备上的数据目录（都是 App 自己的 Documents，可以在「�
 真机日志里 TrollStore 安装的包签名是：
 
 ```
-[MHA 诊断] TeamIdentifier = TROLLTROLL；application-identifier = TROLLTROLL.*
+[签名] TeamIdentifier = TROLLTROLL；application-identifier = TROLLTROLL.*
 ```
 
 所以现在直接看签名：**`TeamIdentifier == TROLLTROLL`** 或 **`application-identifier` 以 `TROLLTROLL.` 开头**
@@ -429,7 +415,7 @@ App 在设备上的数据目录（都是 App 自己的 Documents，可以在「�
   ③ `/var/mobile/Library/roothide` 与可见的 `.jbroot*`；④ `/var/jb`（rootless）。
 - **失败时明确说明原因，绝不回退内核**：会直接告诉你「检测到 TrollStore 安装但读不到系统路径 →
   roothide 下 TrollStore 安装的 App 不会获得越狱权限 → 请改用越狱版（.deb）」；
-- 「自动」模式也会**先试越狱模式**（检测到越狱 / TrollStore 特征时），失败不阻断，继续走 MHA / 内核
+- 「自动」模式也会**先试越狱模式**（检测到越狱 / TrollStore 特征时），失败不阻断，继续走内核
   —— 未越狱设备的行为完全不变。
 
 ### 2）entitlements 诊断（决定性）
@@ -463,7 +449,7 @@ App 在设备上的数据目录（都是 App 自己的 Documents，可以在「�
 | 版本形态 | bundle id | 怎么装 |
 | --- | --- | --- |
 | 侧载版 | `com.dsfile.app` | eSign / 证书重签 IPA |
-| MHA 变体 | `com.apple.mobile.MobileHouseArrest` | eSign 重签（签名 identifier 也要保持该值） |
+（0.9.6 起不再产出该变体）
 | **越狱版(.deb)** | **`com.dsfile.app.jb`** | **Sileo / Zebra** 装 `.deb` |
 
 - **启动日志第一行**直接写清本次跑的是哪个：

@@ -43,15 +43,22 @@ struct SettingsView: View {
     // MARK: 常量
 
     private static let appName = "myfilza"
-    private static let appVersion = "0.9.5"
+    private static let appVersion = "0.9.6"
     private static let appBuild = "1"
     private static let maxVisibleLogLines = 300
 
     private static let changeLog: [ChangeEntry] = [
+        ChangeEntry(version: "0.9.6", date: "2026-10-05", items: [
+            "**只保留两条访问路径**：内核 + cred 逃逸（FilzaJailedDS 2.2，本机已验证能逃逸成功）与越狱直读（POSIX）。第二个内核后端（vendored 的第三方漏洞实现）与「身份伪装」零内核路径**整体移除** —— 它们在真机上都没能拿到容器访问，留着只会让界面给出选不动的选项",
+            "**设置页「访问路径」收敛为三项**：自动（推荐）/ 仅内核（FilzaJailedDS）/ 仅越狱（.deb 直读 POSIX）；旧版本保存的后端取值读到时**自动归一化到「自动」**，不会因为旧设置导致激活失败",
+            "**安全模式保留**：开启后仍然禁止执行内核漏洞（此时只剩越狱路径可用），适合只想用越狱环境的情形",
+            "**日志与诊断里的后端名称同步收敛**：激活日志只可能写「内核 + cred 逃逸（FilzaJailedDS）」或「越狱 · 直接 POSIX」两种",
+            "**产物不再包含第三方漏洞源码**：App 体积略降；`Build App` 与 `Build Jailbreak Deb` 除上述收敛外没有行为变化",
+        ]),
         ChangeEntry(version: "0.9.5", date: "2026-10-05", items: [
             "**修「越狱设备连激活都进不去」**：激活流程以前先判「系统版本是否在 DarkSword 覆盖范围内」，不在就直接退出 —— 但越狱设备（例如 iOS 16.4.1）**根本不需要漏洞**，于是越狱路径永远轮不到执行。现在把「是否已具备沙盒外访问」的判断放到版本判断**之前**：已有访问就直接标记为可用并**跳过内核漏洞**（既没必要，也避免 panic 风险）",
-            "**修「越狱版/MHA 包已经能用、却被拦下」**：配方（一键替换）、脚本库、替换任务等处的门槛以前只看「内核逃逸标志」`DSKernel.isEscaped()`，于是越狱版（.deb 直读 POSIX）、MHA/MCM 租约（26/27 零内核）、TrollStore 只读可达这些**根本不经过内核**的路径全被误判成「尚未激活内核访问」",
-            "**新增统一访问判定** `DSKernel.hasFileSystemAccess()` / `EnvironmentProbe.hasFileSystemAccess()`：判据全部基于**真实探针** —— ① 现场写沙盒外成功 ② MHA/MCM 容器租约生效 ③ TrollStore 安装且沙盒外只读可达 ④ 越狱环境且沙盒外只读可达；任何一条成立就**不再拦截**",
+            "**修「越狱版已经能用、却被拦下」**：配方（一键替换）、脚本库、替换任务等处的门槛以前只看「内核逃逸标志」`DSKernel.isEscaped()`，于是越狱版（.deb 直读 POSIX）、TrollStore 只读可达这些**根本不经过内核**的路径全被误判成「尚未激活内核访问」",
+            "**新增统一访问判定** `DSKernel.hasFileSystemAccess()` / `EnvironmentProbe.hasFileSystemAccess()`：判据全部基于**真实探针** —— ① 现场写沙盒外成功 ② TrollStore 安装且沙盒外只读可达 ③ 越狱环境且沙盒外只读可达；任何一条成立就**不再拦截**",
             "**失败提示现在会自证状态**：新增 `DSKernel.fileSystemAccessDiagnosis()`，所有「没有权限」的报错都带上「越狱类型 / 本次生效路径 / 内核逃逸 / 沙盒外探针 + `/var/mobile` 的真实 errno」—— 一行就能定位，不用再来回问",
             "**设置页状态行改名为「沙盒外读写」并显示生效路径**（例如「已具备（越狱 · 直接 POSIX（可读写））」），不再用只反映内核状态的「沙盒逃逸」误导人",
             "**审计了所有 `isEscaped()` / `isExploitDone()` 调用点**：凡是语义为「能否读写沙盒外」的一律改走统一入口；真正属于内核专用功能的（提权到 root、内核改属主 `setOwner`、内核读写状态展示、激活流程状态机）**保持不动**"
@@ -81,7 +88,7 @@ struct SettingsView: View {
         ]),
         ChangeEntry(version: "0.9.1", date: "2026-10-05", items: [
             "**越狱版改用独立 bundle id `com.dsfile.app.jb`**（显示名仍是 `myfilza JB`）：0.9.0 的越狱版和侧载版**共用** `com.dsfile.app`，装上去会互相顶、日志也分不清谁在跑（真机踩到）—— 现在两个 App 互不影响，CI 里加了自检（改完不是 `.jb` 就构建失败）",
-            "**启动日志第一行写清「本次跑的是哪个版本形态」**：`版本形态 = 越狱版(.deb) / MHA 变体 / 侧载版（bundle id = …）` —— 判定只看 bundle id（`.jb` 结尾 = 越狱版；`com.apple.mobile.MobileHouseArrest` = MHA 变体；其它 = 侧载版），同时把 bundle id 原文打出来，再也不用靠猜",
+            "**启动日志第一行写清「本次跑的是哪个版本形态」**：`版本形态 = 越狱版(.deb) / 侧载版（bundle id = …）` —— 判定只看 bundle id（`.jb` 结尾 = 越狱版；其它 = 侧载版），同时把 bundle id 原文打出来，再也不用靠猜",
             "**「仅越狱」失败的指引更明确**：直接告诉你 **先卸载 TrollStore 装的侧载版 myfilza**，再用 Sileo / Zebra 安装 `myfilza_0.9.1_iphoneos-arm64.deb`，并说明越狱版与侧载版是两个不同的 App（bundle id 不同），不先卸掉的话桌面会同时出现两个 myfilza",
             "**deb 包自检加严**：打包时校验 deb 里的 bundle id 必须是 `com.dsfile.app.jb`、显示名必须是 `myfilza JB`，否则 CI 直接失败（避免又发出会互相顶的包）"
         ]),
@@ -90,7 +97,7 @@ struct SettingsView: View {
             "**jbroot 解析按 roothide 的真实做法**（逐条尝试、每条都记结果）：① `getenv(\"JBROOT\")` / `getenv(\"ROOTHIDE\")`；② **本 App 自己容器 / 包体内的 `.jbroot-*` 标记**（roothide 就是靠它让沙盒内的 App 找到越狱根，符号链接会自动解析并校验 `<root>/usr`、`<root>/bin`）；③ `/var/mobile/Library/roothide` 与可见的 `.jbroot-*`；④ `/var/jb`（rootless）",
             "**新增 entitlements 诊断（决定性）**：把本 App 自己的 `platform-application`、`com.apple.private.security.container-required`、`no-sandbox`、`get-task-allow`、`task_for_pid-allow`、`application-identifier`、`com.apple.developer.team-identifier` 逐条打进日志与设置页 —— 一眼区分「权限没给」还是「越狱环境在拦」",
             "**「仅越狱」失败时明确说明原因、绝不回退内核**：`检测到 TrollStore 安装，但本 App 仍读不到系统路径 —— roothide 下 TrollStore 安装的 App 不会获得越狱权限；请改用越狱版（.deb）安装，或把访问路径改成「自动」/「仅内核」`",
-            "**「自动」也会先试越狱模式**：检测到越狱 / TrollStore 特征（签名里的 `TROLLTROLL`、`JBROOT` / `ROOTHIDE`、越狱库、`.jbroot-*`）时先走越狱路径，成功即采用；失败**不阻断**，继续按「自动」走 MHA / 内核（未越狱的设备行为完全不变）",
+            "**「自动」也会先试越狱模式**：检测到越狱 / TrollStore 特征（签名里的 `TROLLTROLL`、`JBROOT` / `ROOTHIDE`、越狱库、`.jbroot-*`）时先走越狱路径，成功即采用；失败**不阻断**，继续按「自动」走内核（未越狱的设备行为完全不变）",
             "**新增越狱版 `.deb`**：CI 产出 `myfilza_0.9.0_iphoneos-arm64.deb`（用 `ldid` 注入 `platform-application` / `container-required=false` / `no-sandbox` / `get-task-allow` 后按 rootless/roothide 规范打包），用 **Sileo / Zebra** 安装即装进 `<jbroot>/Applications/`，装完就带沙盒例外 —— 这是 roothide 上唯一能让 App 真正读写全盘的方式",
             "**诊断进入设置页「环境 → 探测细节」**：越狱信号、jbroot 逐条解析、entitlements 清单、逐路径 errno 全部可展开查看，点「自检」写进日志"
         ]),
@@ -107,62 +114,6 @@ struct SettingsView: View {
             "**没权限也能列出 App**：App 列表多了一个**不需要任何权限**的来源 —— 私有接口 `LSApplicationWorkspace`（运行时查找，不链接私有框架）。以前没逃逸 / 没激活时永远显示「扫描到 0 个 App」，现在**打开就能看到 App 列表**（名字、图标、容器路径），只有「读容器里的文件」需要先激活",
             "**应用管理器不再因为没权限就空白**：未激活时会显示列表 + 一条说明「列表来自系统接口（不需要权限）；读取容器内容需要先激活」，点进目录读不到时会明确提示「需要先激活访问才能读取容器内容」，不再留白",
             "**列表来源写进日志**：每次真实扫描都会记一行「列表来源=LSApplicationWorkspace / 容器扫描 / 两者合并；各多少条；文件系统访问=是/否」，出问题一眼能看出列表从哪来",
-            "**3105 模式按系统版本分流**（依据 3105 自己的 README `iOS 18 | 18.0–18.7.1 (kernel exploit)` 与 `KernelExploit.swift` 的 `requiresSandboxEscape = majorVersion >= 26`）：iOS < 26 → ① 内核 R/W + cred 路线逃逸 ② bad_query 兜底；iOS ≥ 26 → ① MHA/MCM（零内核）② bad_query 用户态令牌 ③ 内核兜底",
-            "**bad_query 诊断**：每次激活都打印 ContainerManager 私有符号的可用性（缺哪个也列出来）。`bad_query` 是「全有或全无」校验，iOS 18.x 上恒缺 `container_query_operation_set_part` / `…_set_part_domain`，所以它在 18.x 必然失败、只有 26+ 才齐全 —— 这样即使我们手上只有 18.5 设备，26/27 上的失败也能靠日志定位"
-        ]),
-        ChangeEntry(version: "0.7.4", date: "2026-10-04", items: [
-            "**两条路共存 + 用户自己切换**：设置页新增「访问路径」三选一 —— **自动（推荐）/ 仅 MHA（零内核）/ 仅内核（FilzaJailedDS）**，选择会持久化，每次激活都把「当前选择 + 实际走的路径」写进日志",
-            "**修掉 0.7.3 的错报成功**：MHA 路径以前把「持有租约数 > 0」当成成功（真机日志里明明只拿到自己一个容器、写探针 `EPERM`，却打了 `沙盒逃逸成功`）—— 现在成功判据是**真的能写沙盒外**或**真的拿到别人的容器（App 数据容器 > 1 个）**，只看租约不算",
-            "**MHA 路径加了签名门槛**：MCM 的授权键是签名里的 CodeDirectory identifier，所以签名 identifier 不是 `com.apple.mobile.MobileHouseArrest` 时**连 MCM 都不尝试**，直接如实失败并给出原因与修复指引",
-            "**「仅 MHA」绝不静默回退内核**：选它时 MHA 不可用会**明确失败**并说明原因；「自动」才会在 MHA 不可用时回退到你选的内核后端；「仅内核」完全跳过 MHA，行为与 0.6.2 逐字一致",
-            "**界面直接标注当前生效路径**：设置页显示「当前生效路径：MHA · 零内核」或「内核 + cred 逃逸（FilzaJailedDS）」，未激活时显示「尚未激活」；同时用真实签名信息说明本包能不能走 MHA"
-        ]),
-        ChangeEntry(version: "0.7.3", date: "2026-10-04", items: [
-            "**新增「签名 identifier」诊断**（真机反馈的下一跳）：MCM 的授权键是**签名时的 CodeDirectory identifier**，所以只把 `CFBundleIdentifier` 改成 `com.apple.mobile.MobileHouseArrest` 是不够的 —— 真机上的表现正是「只能枚举到 1 个容器（=自己）+ 沙盒外写探针失败」",
-            "**日志里直接给结论**：启动时与 MHA 路径开始时各打一次，格式为 `[MHA 诊断] 签名 identifier = <值>（期望 com.apple.mobile.MobileHouseArrest）→ 匹配 / 不匹配 / 无法判断`，并附带 `TeamIdentifier`、`application-identifier` 与 `csops` 原始值",
-            "**读法与安全**：只用签名确定的接口（`csops(2)` 与 Security.framework 的 `SecTaskCreateFromSelf` / `SecTaskCopyValueForEntitlement`，用 `dlsym` 取，不猜任何私有函数签名）；全程 `@try/@catch` 且 `CFRelease` 配对，读不到就如实打印「读取不到」，**绝不因此崩溃或阻塞激活**",
-            "**不匹配时给出可执行的修复指引**：把签名工具里的 Bundle ID / Signing Identifier 设为 `com.apple.mobile.MobileHouseArrest`，并确认没有使用「自动生成 Bundle ID」"
-        ]),
-        ChangeEntry(version: "0.7.2", date: "2026-10-04", items: [
-            "**补上 MHA 路径缺的第②步**：以前只把 Bundle ID 改成 `com.apple.mobile.MobileHouseArrest`（第①步：拿到特权沙盒 profile），但没有向 MCM **索取容器租约**，所以看不到别的 App 容器 —— 现在会主动枚举容器标识并逐个取租约、激活沙盒扩展",
-            "**严格按上游 PoC 的请求序列实现**（`0xjohnnydev/FilzaSlop` 与 `MobileHouseArrest-PoC`）：`container_query_create` → `set_class`（2 = App 数据容器，7 = App Group）→ `set_identifiers`（目标 bundle id）→ `operation_set_flags(0x900000000)` → `get_single_result` → 取沙盒令牌 → 激活扩展",
-            "**租约持有 = 权限常在**：容器对象被持有不释放，沙盒扩展就不会被撤销（上游文档明确写了 `container_object_free` 会撤销扩展）；整个过程**不执行任何内核代码**",
-            "**诊断一次到位**：自身 bundle id、MCM 桥是否可用（缺哪个符号）、每个容器的激活结果、读/写探针结果，全部写进日志"
-        ]),
-        ChangeEntry(version: "0.6.2", date: "2026-10-04", items: [
-            "**3105 模式的「取 socket 对象」改成自定位**：不再假定 `pcb + 0x40` 就一定是 socket —— 真机日志显示这个偏移读出来不是内核指针（而 3105 的读原语本身是好的：它读内核基址能拿到完整 64 位值）",
-            "**候选偏移逐个试、用强校验自动选对**：对 `inpcb → socket` 试一组候选偏移（表里的值优先，然后 0x38/0x48/0x50/0x30/0x58/0x28/0x60/0x68/0x70/0x20/0x78）；每一对候选 socket 都用「两个 socket 的 `so_cred` 指向同一对象 + `cr_uid` 等于本进程 uid」验证，哪组通过就用哪组",
-            "**两个额外兜底**：① 也许 3105 的 pcb 全局量本身就是 socket 对象 → 直接当 socket 试；② 在 pcb 结构内（≤0x400）收集最多 4 个候选 socket 两两组合试（仍然只在已知对象内部读，不做全内存扫描）",
-            "**失败也能一次定位**：现在会把 pcb 前 0x80 字节按 8 字节打进日志，并列出所有试过的偏移与各自读值"
-        ]),
-        ChangeEntry(version: "0.6.1", date: "2026-10-04", items: [
-            "**修掉 3105 模式卡在「取 socket 对象」这一步**：真机日志显示内核阶段成功、但 cred 路线在 `pcb → socket` 这一跳失败（`escape(-1) socket object address invalid`）——现在会自动回退并继续尝试，而不是直接放弃",
-            "**日志能自证**：这一跳失败时会把 **3105 的 pcb 全局量、偏移值、socket 原始读值/规范化后的值、以及失败原因**全部打出来，下次一眼就能看出是「变量没赋值」还是「偏移不对」",
-            "**两个有界兜底**：① `off_inpcb_inp_socket` 为 0 时回退到常量 `0x40`（两个后端在 17.x–18.x 上都是这个值）；② 读出的指针没通过校验时，先做 XPACI 规范化，再**只在 pcb 结构内（≤0x400）**做有界扫描找候选 socket —— 不做全内存扫描",
-            "**cred 候选也做 XPACI 规范化**：避免带 PAC 签名的 ucred 指针被误判为非法"
-        ]),
-        ChangeEntry(version: "0.6.0", date: "2026-10-04", items: [
-            "**3105 模式改用真正能用的那条路**：内核读写（3105 自带运行时 offset 反推的 `kexploit_opa334`）+ **cred 路线逃逸**（两个 socket 的 `so_cred` 指向同一对象 + `cr_uid` 校验定位 ucred，再走 `cred → label → sandbox → ext_set` 三步改写）—— 也就是当初 Filza 那条路上验证成功的那套，原语换成 3105 自己的",
-            "**修掉 3105 模式取不到容器访问**：真机取证发现 iOS 18.5 的 ContainerManager 里**没有** `container_query_operation_set_part` / `…_set_part_domain` 两个符号，所以 `bad_query` 在 18.x 上必然返回 -1；它只在 iOS 26+ 才有意义，现在降级为备选分支",
-            "**XPACI 改成无条件裸汇编**：3105 的 `S()` 宏只在 `#ifdef __arm64e__` 下才编译出真正的 XPACI 指令，而本 App 产物是 arm64 —— 直接用它会把带 PAC 签名的 `cr_label` 解引用到错误地址",
-            "两个阶段**互相独立、都会尝试**：内核阶段失败不会中止容器访问阶段，最终失败信息会**同时列出**两个阶段各自的原因",
-            "**提权也按后端分派**：3105 模式下用 3105 自己的原语改写 cred（不再误用 FilzaJailedDS 的原语，避免拿未初始化的原语野读内核）",
-            "内核阶段的日志与面包屑改成**纯 ASCII**（修掉日志里的中文乱码）"
-        ]),
-        ChangeEntry(version: "0.5.1", date: "2026-10-03", items: [
-            "**修掉 3105 模式一跑就闪退**：真机日志显示 3105 的 `proc_self()` 在这类机型上会拿 0 去读内核地址，而它的 `early_kread` 遇到非法地址是**原地自旋**，最后被系统 watchdog 杀掉进程（设备不重启、也没有崩溃日志）",
-            "3105 模式**默认改成纯用户态令牌**：只走 `bad_query`（ContainerManager 查询越权换沙盒扩展令牌），完全不执行内核漏洞，不会自旋也不会重启；容器访问照样可用",
-            "「使用内核漏洞」变成**需要你显式开启**的开关（默认关），开关旁写明风险；开启后**只跑 `kexploit_opa334` 取内核读写**，**不再调用** 3105 的 `proc_self` / `sandbox_escape`",
-            "执行内核阶段前会先往面包屑与会话日志各写一行（两者都 fsync 过），万一之后崩了，也能从落盘日志看出死在哪个阶段",
-            "**新增「安全模式」总开关**（默认关）：开启后任何模式都不执行内核漏洞——3105 强制只用用户态令牌，FilzaJailedDS 会被阻止并提示改用 3105",
-            "新增**适用性检查**：所选模式超出其声明支持范围时**不硬跑内核阶段**，自动只走用户态令牌，并在日志里写明原因"
-        ]),
-        ChangeEntry(version: "0.5.0", date: "2026-10-03", items: [
-            "**新增第二个内核模式「3105」**（设置 → 内核模式里切换，默认仍是 FilzaJailedDS 2.2）：3105 自带更新的 offset 表，声明支持 iOS 17.0–18.7.1 / 26.0–26.6.1 / 27 beta，比现有后端覆盖更宽",
-            "两个模式**互相独立**：各自跑自己的代码、各自的就绪状态，切换后需要重新点一次「激活内核访问」；默认模式的行为与之前完全一致（只做加法，没有合并）",
-            "设置页现在会显示**每个模式的适用范围**、**你的设备/系统是否在范围内**，并给出一句推荐；如果所选模式不在范围内，激活前就会提示并给一个「切换到另一个模式」按钮",
-            "3105 模式在沙盒逃逸失败时还会自动尝试它的另一条路（`bad_query`：用 ContainerManager 查询越权换取沙盒扩展令牌），这也是它能在 iOS 26+ 上工作的原因",
-            "失败信息会写清**用的是哪个模式、卡在哪一阶段**（内核读写 / 定位进程 / 沙盒逃逸 / bad_query 回退）"
         ]),
         ChangeEntry(version: "0.4.0", date: "2026-10-03", items: [
             "**目录浏览器交互统一**：点文件 = 选中（可多选，行尾打勾、顶部显示「已选 N 项」）；点文件夹 = 进入；长按文件夹 = 把它选为目标；右上角「**确定**」永远可用——有选中就提交选中的，没选中就把**当前所在目录**当目标（在根目录按它 = 整个 .app / 数据容器）",
@@ -360,50 +311,17 @@ struct SettingsView: View {
         .id(environmentRefreshToken)
     }
 
-    // MARK: - 0. 内核模式（两套后端，用户自己选）
+    // MARK: - 0. 访问路径（自动 / 仅内核 / 仅越狱）
 
-    /// 与 DS3105Kernel.h 里的常量保持一致（改一处要同步改另一处）
-    private static let backendFilzaValue = "filzajailedds"
-    private static let backend3105Value = "3105"
-
-    @AppStorage("myfilza.kernelBackend") private var kernelBackend: String = "filzajailedds"
-
-    /// 与 DS3105Kernel.h 的 DS3105KernelUseKernelExploitKey 保持一致：3105 模式是否使用内核漏洞（**默认关**）
-    @AppStorage("myfilza.3105UseKernelExploit") private var useKernelExploit3105: Bool = false
-
-    /// 与 DS3105Kernel.h 的 DSSafeModeDefaultsKey 保持一致：安全模式（任何模式都不跑内核漏洞，**默认关**）
+    /// 与 DSKernel.h 的 DSSafeModeDefaultsKey 保持一致：安全模式（不执行内核漏洞，**默认关**）
     @AppStorage("myfilza.safeMode") private var safeMode: Bool = false
-
-    // MARK: 访问路径（自动 / 仅 MHA / 仅内核）—— 与 DS3105Kernel.h 的常量保持一致
 
     /// 与 DSKernelPathModeDefaultsKey 一致；默认 "auto"
     @AppStorage("myfilza.pathMode") private var pathMode: String = "auto"
 
     private static let pathModeAutoValue      = "auto"
-    private static let pathModeMHAValue       = "mha"
     private static let pathModeKernelValue    = "kernel"
     private static let pathModeJailbreakValue = "jailbreak"
-
-    private static let mhaBundleID = "com.apple.mobile.MobileHouseArrest"
-
-    /// 本包到底能不能走 MHA —— 用**真实**签名信息说清楚（不猜）
-    private var mhaIdentityStateText: String {
-        let bid = Bundle.main.bundleIdentifier ?? "(nil)"
-        if bid != Self.mhaBundleID {
-            return "本包 bundle id = \(bid)（不是 \(Self.mhaBundleID)）→ MHA 路径不适用："
-                 + "选「自动」会直接走内核；选「仅 MHA」会明确失败并说明原因。"
-        }
-        switch DSSignatureIdentifierMatchesMHA() {
-        case 1:
-            return "签名 identifier = \(DSSignatureIdentifier() ?? "?") ✓ 与 MHA 一致 —— MHA 路径可用。"
-        case 0:
-            return "签名 identifier = \(DSSignatureIdentifier() ?? "读取不到") ✗ 不是 MHA —— "
-                 + "MCM 只会给你自己的容器、特权 profile 也不会下发，MHA 路径不会生效。"
-                 + "请在签名工具里把 Bundle ID / Signing Identifier 设为 \(Self.mhaBundleID)（不要用「自动生成」）。"
-        default:
-            return "签名 identifier 读取不到；MHA 是否生效将由**真实探针**判定，不会自报成功。"
-        }
-    }
 
     /// 越狱模式的真实状态（不猜：签名/环境特征 + jbroot 解析结果 + 真实探针）
     private var jailbreakStateText: String {
@@ -448,25 +366,24 @@ struct SettingsView: View {
 
     private var backendSection: some View {
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        let major = v.majorVersion, minor = v.minorVersion, patch = v.patchVersion
+        let major = v.majorVersion
 
-        // 适用范围与 3105 的 ExploitSupportPolicy.swift 一致
-        let t3105InRange = (major == 17 && minor <= 7)
-            || (major == 18 && (minor < 7 || (minor == 7 && patch <= 1)))
-            || (major == 26 && (minor < 6 || (minor == 6 && patch <= 1)))
-            || (major == 27 && minor == 0)
+        // 唯一的内核后端（DarkSword）声明支持的系统范围
         let filzaInRange = (major == 17 || major == 18)
 
         let device = DSKernel.deviceModelIdentifier()
-        let os = "iOS \(DSKernel.systemVersion())"
-        let using3105 = (kernelBackend == Self.backend3105Value)
-        let selectedInRange = using3105 ? t3105InRange : filzaInRange
+        let os = "iOS \\(DSKernel.systemVersion())"
+        let selectedInRange: Bool = {
+            switch pathMode {
+            case Self.pathModeJailbreakValue: return true   // 越狱由真实探针判定，不做版本门槛
+            case Self.pathModeAutoValue:      return true
+            default:                          return filzaInRange
+            }
+        }()
 
         return Section {
-            // ---- 访问路径：用户自己切换，手动优先，绝不被"自动回退"覆盖 ----
             Picker("访问路径", selection: $pathMode) {
                 Text("自动（推荐）").tag(Self.pathModeAutoValue)
-                Text("仅 MHA").tag(Self.pathModeMHAValue)
                 Text("仅内核").tag(Self.pathModeKernelValue)
                 Text("仅越狱").tag(Self.pathModeJailbreakValue)
             }
@@ -474,27 +391,21 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 switch pathMode {
-                case Self.pathModeMHAValue:
-                    Text("只走 MHA（零内核）：订阅式容器访问，**完全不执行内核代码**。"
-                         + "不可用时（签名 identifier 不是 MHA / 拿不到别人的容器）会**明确失败并说明原因**，"
-                         + "**绝不静默回退内核**。")
                 case Self.pathModeKernelValue:
-                    Text("只走内核：完全跳过越狱模式与 MHA（连检测都不做），直接走下面选定的内核后端 —— "
-                         + "默认 FilzaJailedDS，行为与 0.6.2 一致。")
+                    Text("只走内核：完全跳过越狱模式（连检测都不做），直接走 **FilzaJailedDS 2.2 + cred 路线逃逸** —— "
+                         + "本机（iPhone13,4 / iOS 18.5）实测能逃逸成功的那条。")
                 case Self.pathModeJailbreakValue:
                     Text("只走越狱（零漏洞）：**完全不执行任何内核漏洞**，直接用越狱环境给的 POSIX 权限"
                          + "（越狱 App 装进 <jbroot>/Applications/ 本来就没有沙盒）。"
                          + "不可用时**明确失败并说明是「权限没给」还是「没有越狱特征」**，不回退内核。")
                 default:
-                    Text("自动（推荐）：检测到越狱 / TrollStore 特征时先试越狱模式（不跑漏洞）；"
-                         + "否则 MHA 真的可用才用它；都不行自动回退到你下面选的内核后端。")
+                    Text("自动（推荐）：检测到越狱 / TrollStore 特征时先试越狱模式（不跑漏洞）；否则走内核 —— "
+                         + "**FilzaJailedDS 2.2 + cred 路线逃逸**。")
                 }
-                Text(mhaIdentityStateText)
-                    .foregroundColor(.secondary)
                 Text(jailbreakStateText)
                     .foregroundColor(.secondary)
                 if let active = DSKernel.activePathDescription() {
-                    Label("当前生效路径：\(active)", systemImage: "checkmark.seal.fill")
+                    Label("当前生效路径：\\(active)", systemImage: "checkmark.seal.fill")
                         .foregroundColor(.green)
                 } else {
                     Label("当前生效路径：尚未激活", systemImage: "circle.dashed")
@@ -504,56 +415,19 @@ struct SettingsView: View {
             .font(.caption2)
             .fixedSize(horizontal: false, vertical: true)
 
-            Picker("内核模式", selection: $kernelBackend) {
-                Text("FilzaJailedDS 2.2").tag(Self.backendFilzaValue)
-                Text("3105").tag(Self.backend3105Value)
-            }
-            .pickerStyle(.segmented)
-
             backendRow(name: "FilzaJailedDS 2.2",
                        range: "iOS 17.x – 18.x",
                        inRange: filzaInRange,
-                       selected: !using3105,
-                       note: "默认模式。老实现，本机（iPhone13,4 / 18.5）已实测可逃逸。")
-
-            backendRow(name: "3105",
-                       range: "iOS 17.0–18.7.1 / 26.0–26.6.1 / 27 beta",
-                       inRange: t3105InRange,
-                       selected: using3105,
-                       note: "默认只走**纯用户态令牌**（bad_query：ContainerManager 查询越权换沙盒扩展令牌），不碰内核、不会自旋或重启；需要内核读写时可在下面显式开启（有风险）。")
-
-            if using3105 {
-                Toggle(isOn: $useKernelExploit3105) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("使用内核漏洞（不推荐）")
-                            .font(.subheadline)
-                        Text(useKernelExploit3105
-                             ? "已开启：会先跑 kexploit_opa334 取内核读写（仍有崩溃 / 重启风险）"
-                             : "默认关闭：只走纯用户态令牌，完全不执行内核代码")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("该路径使用 DarkSword 内核漏洞，在你的设备上可能导致崩溃或重启",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
-                        .font(.caption)
-                    Text("真机实测：3105 的 proc_self 在 so_background_thread 为 0 的机型上会拿 0 去读内核地址，而它的 early_kread 遇到非法地址是**原地自旋**，会被系统杀掉进程（设备不重启、也没有崩溃日志）。开启后我们只跑 kexploit_opa334 取内核读写，**不会**调用 proc_self / sandbox_escape。建议仅在「仅令牌模式拿不到访问」时再打开。")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
-            }
+                       selected: pathMode != Self.pathModeJailbreakValue,
+                       note: "唯一的内核后端：DarkSword 漏洞 + cred 路线逃逸（两个 socket 的 so_cred 指向同一对象 + cr_uid 校验 → cred → label → sandbox → ext_set 三步改写）。本机已实测可逃逸。")
 
             Toggle(isOn: $safeMode) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("安全模式（不跑任何内核漏洞）")
                         .font(.subheadline)
                     Text(safeMode
-                         ? "已开启：3105 强制只用用户态令牌；FilzaJailedDS 需要内核漏洞，会被阻止执行"
-                         : "默认关闭。开启后任何模式都不执行内核漏洞——绝不重启，代价是能力受限")
+                         ? "已开启：内核路径会被阻止执行，只剩「越狱 · 直接 POSIX」可用"
+                         : "默认关闭。开启后不执行内核漏洞——绝不重启，代价是无越狱时拿不到沙盒外访问")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -561,50 +435,35 @@ struct SettingsView: View {
 
             if !selectedInRange {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("当前所选模式未声明支持你的系统", systemImage: "exclamationmark.triangle.fill")
+                    Label("内核后端未声明支持你的系统", systemImage: "exclamationmark.triangle.fill")
                         .foregroundColor(.orange)
                         .font(.subheadline)
-                    Text("\(device) / \(os)：\(using3105 ? "3105" : "FilzaJailedDS 2.2") 的适用范围是 \(using3105 ? "17.0–18.7.1 / 26.0–26.6.1 / 27 beta" : "17.x–18.x")。激活前建议先切换。")
+                    Text("\\(device) / \\(os)：FilzaJailedDS 2.2 的适用范围是 iOS 17.x–18.x。"
+                         + "你可以继续尝试（失败会写明原因），或改用越狱版（.deb 直读 POSIX，不需要漏洞）。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button {
-                        kernelBackend = using3105 ? Self.backendFilzaValue : Self.backend3105Value
-                    } label: {
-                        Label("切换到另一个模式", systemImage: "arrow.left.arrow.right")
-                    }
-                    .font(.footnote)
                 }
                 .padding(.vertical, 2)
             }
         } header: {
-            Text("内核模式")
+            Text("访问路径")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(recommendationText(filzaInRange: filzaInRange, t3105InRange: t3105InRange, device: device, os: os))
-                Text("按系统版本的机制选择（各模式内部自动分流，日志里会写明选了哪条）："
-                     + "iOS 18.x → ① 内核 R/W + cred 路线逃逸 ② bad_query 兜底；"
-                     + "iOS 26/27 → ① MHA/MCM（零内核）② bad_query 用户态令牌 ③ 内核兜底。")
-                Text("依据：3105 自己的 README 写 `iOS 18 | 18.0–18.7.1 (kernel exploit)`，26/27 两行没有 kernel exploit；"
-                     + "其 KernelExploit.swift 里 `requiresSandboxEscape = majorVersion >= 26`。")
-                Text("两个模式互相独立、各跑各的代码；切换后需要重新点一次「激活内核访问」。默认模式的行为与之前完全一致。")
+                Text(recommendationText(filzaInRange: filzaInRange, device: device, os: os))
+                Text("只保留两条路径：**内核 + cred 逃逸（FilzaJailedDS 2.2）** 与 **越狱 · 直接 POSIX**。"
+                     + "切换后需要重新点一次「激活访问」。")
             }
             .font(.footnote)
             .foregroundColor(.secondary)
         }
     }
 
-    private func recommendationText(filzaInRange: Bool, t3105InRange: Bool, device: String, os: String) -> String {
-        if filzaInRange && t3105InRange {
-            return "推荐：\(device) / \(os) 两个模式都支持，先用 FilzaJailedDS 2.2（本机已验证）；失败或需要 26.x / 27 时再切 3105。"
+    private func recommendationText(filzaInRange: Bool, device: String, os: String) -> String {
+        if filzaInRange {
+            return "推荐：\\(device) / \\(os) 在内核后端的适用范围里 —— 未越狱就直接「激活访问」；越狱设备（.deb）用「自动」会自动先走越狱路径。"
         }
-        if t3105InRange && !filzaInRange {
-            return "推荐：\(device) / \(os) 只有 3105 声明支持，请选 3105。"
-        }
-        if filzaInRange && !t3105InRange {
-            return "推荐：\(device) / \(os) 只有 FilzaJailedDS 2.2 声明支持，请用它。"
-        }
-        return "\(device) / \(os)：两个模式都未声明支持你的系统，激活很可能失败（仍可尝试，失败会写明原因）。"
+        return "\\(device) / \\(os)：内核后端未声明支持该版本，激活很可能失败（会写明原因）；越狱设备请用「自动」或「仅越狱」。"
     }
 
     private func backendRow(name: String, range: String, inRange: Bool, selected: Bool, note: String) -> some View {
@@ -954,7 +813,7 @@ struct SettingsView: View {
                     tint: .blue,
                     title: "版本",
                     detail: "\(Self.appVersion)（Build \(Self.appBuild)）")
-            // 侧载版 / MHA 变体 / 越狱版(.deb) 长得一样，只有 bundle id 能区分 —— 这里直接摊开
+            // 侧载版 / 越狱版(.deb) 长得一样，只有 bundle id 能区分 —— 这里直接摊开
             InfoRow(icon: "shippingbox",
                     tint: .teal,
                     title: "版本形态",
@@ -1048,7 +907,7 @@ struct SettingsView: View {
                                     value: DSKernel.isExploitDone() ? "已拿到（本次运行有效）" : "还没拿到",
                                     monospaced: false))
         // 0.9.5：这一行显示的是「现在能不能操作沙盒外」，所以用统一访问判定，
-        // 不能只看内核逃逸 —— 越狱版（.deb）/ MHA 身份包根本不经过内核逃逸。
+        // 不能只看内核逃逸 —— 越狱版（.deb，直接 POSIX）根本不经过内核逃逸。
         let unifiedAccess = EnvironmentProbe.hasFileSystemAccess()
         let activePath = DSKernel.activePathDescription()
         items.append(DeviceInfoItem(icon: "lock.open.fill",

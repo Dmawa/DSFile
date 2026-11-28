@@ -1,7 +1,7 @@
 //
 //  MyfilzaReplaceBootstrap.m — dylib 载入点
 //
-//  这个 dylib 通过 eSign / Sideloadly 注入到宿主 App（3105）后，由 dyld 在进程启动时载入。
+//  这个 dylib 通过 eSign / Sideloadly 注入到宿主 App 后，由 dyld 在进程启动时载入。
 //  这里用 constructor 立刻排队一次「挂悬浮按钮」的动作；真正的挂载交给 Swift 侧
 //  （它会轮询等 key window 就绪，超时也不会崩、不会阻塞宿主）。
 //

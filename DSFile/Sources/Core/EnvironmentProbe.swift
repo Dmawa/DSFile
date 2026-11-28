@@ -64,9 +64,9 @@ struct EnvironmentInfo {
     var canWriteOutsideSandbox = false
     /// 内核逃逸是否已就绪（由调用方填，见 refreshKernelState）
     var kernelEscaped = false
-    /// 统一访问探针（`DSKernel.hasFileSystemAccess()`）：内核逃逸 / MHA 租约 / TrollStore 只读 /
+    /// 统一访问探针（`DSKernel.hasFileSystemAccess()`）：内核逃逸 / TrollStore 只读 /
     /// 越狱只读 —— 任一条**真的**成立。这才是"能不能操作沙盒外文件"的权威判据；
-    /// 只看 kernelEscaped 会把越狱版、MHA 身份包的用户误拦（0.9.4 真机问题）。
+    /// 只看 kernelEscaped 会把越狱版的用户误拦（0.9.4 真机问题）。
     var unifiedAccess = false
     /// 逐路径探针的完整报告（写日志 / 设置页展示）
     var accessReport = ""
@@ -75,7 +75,7 @@ struct EnvironmentInfo {
 
     var isRoot: Bool { uid == 0 }
 
-    /// 统一入口：内核逃逸 **或** 环境本身可达沙盒外（越狱 / MHA 租约 / TrollStore 只读），任一即可做文件操作
+    /// 统一入口：内核逃逸 **或** 环境本身可达沙盒外（越狱 / TrollStore 只读），任一即可做文件操作
     var hasFileSystemAccess: Bool {
         return kernelEscaped || unifiedAccess || canWriteOutsideSandbox || canReadOutsideSandbox
     }
@@ -184,7 +184,7 @@ enum EnvironmentProbe {
         var result = detect()
         // 内核状态每次都现场问一次（很便宜，且逃逸成功要立刻反映出来）
         result.kernelEscaped = DSKernel.isEscaped()
-        // 统一访问判定同样现场问一次：它把 MHA 租约 / TrollStore 只读 / 越狱只读都算进来，
+        // 统一访问判定同样现场问一次：它把 TrollStore 只读 / 越狱只读都算进来，
         // 只靠 kernelEscaped 会漏掉这些零内核路径（0.9.5 修的就是这个）。
         result.unifiedAccess = DSKernel.hasFileSystemAccess()
         cached = result

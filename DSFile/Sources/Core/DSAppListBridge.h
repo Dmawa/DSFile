@@ -4,7 +4,7 @@
 //  背景（真机取证）：
 //    · 我们的 AppScanner 以前只靠读容器的 metadata.plist 来枚举 App，
 //      所以**没逃逸 / 没权限**时永远显示「扫描到 0 个 App」；
-//    · 3105 本体在 iOS 18 上的做法（helpers/KernelExploit.swift 注释原文：
+//    · iOS 18 上的可行做法（上游实现注释原文：
 //      "File browsing falls back to LSApplicationWorkspace + inode walk"）说明它
 //      用私有接口 LSApplicationWorkspace 拿列表，这条路**不需要任何文件系统权限**。
 //

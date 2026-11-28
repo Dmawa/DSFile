@@ -1,5 +1,5 @@
 //
-//  DSSignatureInfo.m — 只读诊断：本 App 的签名标识（CodeDirectory identifier）
+//  DSSignatureInfo.m — 只读诊断：本 App 的签名标识 / TeamIdentifier / 安装方式
 //
 //  只用两类"签名确定"的接口：
 //    1) csops(2)  —— 内核 syscall，取原始标识字符串；
@@ -15,8 +15,6 @@
 #import <unistd.h>
 #import <string.h>
 #import <errno.h>
-
-NSString * const DSSignatureExpectedIdentifier = @"com.apple.mobile.MobileHouseArrest";
 
 /// XNU bsd/sys/codesign.h 的操作码。只用来"读一个原始字符串"：
 /// 拿到什么就原样打进日志，拿不到就如实说拿不到，不做推断。
@@ -182,7 +180,6 @@ static BOOL ds_looks_like_identifier(NSString *s)
 NSString *DSSignatureIdentifier(void)
 {
     static NSString *cached = nil;
-    static BOOL done = NO;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSString *candidate = nil;
@@ -202,17 +199,8 @@ NSString *DSSignatureIdentifier(void)
         }
 
         cached = candidate;
-        done = YES;
     });
-    (void)done;
     return cached;
-}
-
-NSInteger DSSignatureIdentifierMatchesMHA(void)
-{
-    NSString *identifier = DSSignatureIdentifier();
-    if (identifier.length == 0) return -1;   // 无法判断
-    return [identifier isEqualToString:DSSignatureExpectedIdentifier] ? 1 : 0;
 }
 
 #pragma mark - 报告
@@ -220,15 +208,10 @@ NSInteger DSSignatureIdentifierMatchesMHA(void)
 NSString *DSSignatureSummaryLine(void)
 {
     NSString *identifier = DSSignatureIdentifier();
-    NSInteger match = DSSignatureIdentifierMatchesMHA();
-
-    NSString *verdict = @"无法判断";
-    if (match == 1) verdict = @"匹配 ✓";
-    else if (match == 0) verdict = @"不匹配 ✗";
-
-    NSString *shown = identifier.length ? identifier : @"(读取不到)";
-    return [NSString stringWithFormat:@"[MHA 诊断] 签名 identifier = %@（期望 %@）→ %@",
-            shown, DSSignatureExpectedIdentifier, verdict];
+    return [NSString stringWithFormat:@"[签名] 签名 identifier = %@；bundle id = %@；安装方式 = %@",
+            identifier.length ? identifier : @"(读取不到)",
+            NSBundle.mainBundle.bundleIdentifier ?: @"(nil)",
+            DSSignatureIsTrollStoreInstalled() ? @"TrollStore" : @"普通证书 / 其他"];
 }
 
 NSString *DSSignatureDiagnosticReport(void)
@@ -241,36 +224,21 @@ NSString *DSSignatureDiagnosticReport(void)
     NSString *applicationIdentifier = ds_entitlement_string(@"application-identifier");
     NSString *teamIdentifier = ds_entitlement_string(@"com.apple.developer.team-identifier");
     NSString *identifier = DSSignatureIdentifier();
-    NSInteger match = DSSignatureIdentifierMatchesMHA();
 
-    [out appendFormat:@"[MHA 诊断] bundle id = %@；签名 identifier = %@（期望 %@）→ %@\n",
+    [out appendFormat:@"[签名] bundle id = %@；签名 identifier = %@\n",
         bundleID,
-        identifier.length ? identifier : @"(读取不到)",
-        DSSignatureExpectedIdentifier,
-        (match == 1 ? @"匹配 ✓" : (match == 0 ? @"不匹配 ✗" : @"无法判断"))];
-    [out appendFormat:@"[MHA 诊断] TeamIdentifier = %@；application-identifier = %@\n",
+        identifier.length ? identifier : @"(读取不到)"];
+    [out appendFormat:@"[签名] TeamIdentifier = %@；application-identifier = %@\n",
         teamIdentifier.length ? teamIdentifier : @"(读取不到)",
         applicationIdentifier.length ? applicationIdentifier : @"(读取不到)"];
     if (DSSignatureIsTrollStoreInstalled()) {
-        [out appendFormat:@"[MHA 诊断] 安装方式：TrollStore（依据 %@）—— 该环境下 App 应带 platform-application，"
+        [out appendFormat:@"[签名] 安装方式：TrollStore（依据 %@）—— 该环境下 App 应带 platform-application，"
                            @"若仍读不到系统路径，请用 TrollStore 重新安装本 IPA\n",
             DSSignatureTrollStoreEvidence()];
     }
-    [out appendFormat:@"[MHA 诊断] csops 原始值：signingID = %@；identity = %@\n",
+    [out appendFormat:@"[签名] csops 原始值：signingID = %@；identity = %@\n",
         rawSigningID.length ? rawSigningID : @"(取不到)",
         rawIdentity.length ? rawIdentity : @"(取不到)"];
-
-    if (match == 0) {
-        [out appendString:
-            @"[MHA 诊断] 结论：签名 identifier 不是 MHA —— MCM 只会给你自己的容器、"
-            @"特权沙盒 profile 也不会下发。请在签名工具里把 Bundle ID / Signing Identifier 设为 "
-            @"com.apple.mobile.MobileHouseArrest，且**不要使用「自动生成 Bundle ID」**。\n"];
-    } else if (match < 0) {
-        [out appendString:
-            @"[MHA 诊断] 结论：读不到签名 identifier（不作为激活依据）—— "
-            @"请用「是否只能枚举到自己的容器 + 写探针是否失败」来判断身份是否生效，"
-            @"并确认签名工具没有改写 Bundle ID、也没有用「自动生成」。\n"];
-    }
 
     return out;
 }

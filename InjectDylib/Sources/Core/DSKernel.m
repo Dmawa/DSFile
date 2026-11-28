@@ -198,7 +198,7 @@ static void ds_chown_recursive(NSString *path, uid_t uid, gid_t gid)
     if (log) {
         log([NSString stringWithFormat:@"[注入版] 不需要内核漏洞：宿主进程访问权限 = %@", access ? @"已具备" : @"不具备"]);
         if (!access) {
-            log(@"[注入版] 宿主没有沙盒外访问权限：请确认宿主 App（3105）本身能正常浏览其它 App 的数据，或改用带内核漏洞的模式。");
+            log(@"[注入版] 宿主没有沙盒外访问权限：请确认宿主 App 本身能正常浏览其它 App 的数据，或改用带内核漏洞的模式。");
         }
     }
     return access ? DSKernelResultAlreadyActive : DSKernelResultEscapeFailed;

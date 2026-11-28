@@ -8,7 +8,7 @@ options:
 
 targets:
   MyfilzaReplace:
-    # 把「替换向导」编成动态库，供 eSign / Sideloadly 注入到宿主 App（3105）。
+    # 把「替换向导」编成动态库，供 eSign / Sideloadly 注入到宿主 App。
     # 注入后代码运行在已经有容器访问权限的宿主进程里 → 不需要内核漏洞、不需要沙盒逃逸。
     type: library.dynamic
     platform: iOS
