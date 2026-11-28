@@ -28,8 +28,8 @@ targets:
         CFBundleDisplayName: myfilza
         CFBundleName: myfilza
         # 版本号：设置页/关于里的硬编码在 SettingsView.swift 与 BuildInfo.swift，这里同步写进 Info.plist
-        CFBundleShortVersionString: "0.9.6"
-        CFBundleVersion: "0.9.6"
+        CFBundleShortVersionString: "0.9.7"
+        CFBundleVersion: "0.9.7"
         UILaunchScreen: {}
         # 让 App 自己的 Documents 在「文件」App 里可见，方便导入脚本 / 导出日志
         UIFileSharingEnabled: true
@@ -50,7 +50,7 @@ targets:
         PRODUCT_NAME: myfilza
         PRODUCT_BUNDLE_IDENTIFIER: com.dsfile.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "0.9.5"
+        MARKETING_VERSION: "0.9.7"
         CURRENT_PROJECT_VERSION: "14"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"

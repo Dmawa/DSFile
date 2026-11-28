@@ -43,11 +43,18 @@ struct SettingsView: View {
     // MARK: 常量
 
     private static let appName = "myfilza"
-    private static let appVersion = "0.9.6"
+    private static let appVersion = "0.9.7"
     private static let appBuild = "1"
     private static let maxVisibleLogLines = 300
 
     private static let changeLog: [ChangeEntry] = [
+        ChangeEntry(version: "0.9.7", date: "2026-10-05", items: [
+            "**内核偏移表清理**：删掉 23 个从未被任何代码引用的偏移（`off_socket_so_proto`、`off_thread_ctid`、`off_thread_ast`、`off_vm_*` 系列等），定义与全部赋值一起清除 —— 这些值在支持的版本里本来就没写对，留着只会被误用",
+            "**体积与可读性**：`offsets.m` 从 977 行 / 49.9 KB 降到 697 行 / 34.6 KB；`offsets.h` 从 101 行降到 77 行（2.6 KB）",
+            "**剩余偏移一个没动**：逃逸链路实际用到的那些（`cred+0x78`、`label+0x10`、`sandbox+0x10`、`inpcb_inp_socket 0x40` 等）与各版本/各 CPU 分支的赋值原样保留，行为与 0.9.6 完全一致",
+            "**文档补录**：`docs/内核偏移表.md` 增加附录，列出被删除的变量名与原因，避免以后有人照着旧文档去引用不存在的字段",
+            "**顺带修 `MARKETING_VERSION` 落后**：工程里一直是 0.9.5，与 `CFBundleShortVersionString` 不一致，现已同步到 0.9.7",
+        ]),
         ChangeEntry(version: "0.9.6", date: "2026-10-05", items: [
             "**只保留两条访问路径**：内核 + cred 逃逸（FilzaJailedDS 2.2，本机已验证能逃逸成功）与越狱直读（POSIX）。第二个内核后端（vendored 的第三方漏洞实现）与「身份伪装」零内核路径**整体移除** —— 它们在真机上都没能拿到容器访问，留着只会让界面给出选不动的选项",
             "**设置页「访问路径」收敛为三项**：自动（推荐）/ 仅内核（FilzaJailedDS）/ 仅越狱（.deb 直读 POSIX）；旧版本保存的后端取值读到时**自动归一化到「自动」**，不会因为旧设置导致激活失败",
